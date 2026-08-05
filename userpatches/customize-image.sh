@@ -17,9 +17,11 @@ BUILD_DESKTOP=$4
 
 Main() {
 	# ---------- 1. Bluetooth (AP6212/AP6256 BLE) ----------
-	# bt-init.sh 等待内核 rfkill-rk 上电后执行 btattach（解决 -110 超时）
+	# bt-init.sh 显式控制 BT 芯片 GPIO 后执行 btattach（armbian 内核无 SDK rfkill-bt 驱动）
 	install -m 0755 /tmp/overlay/usr/local/bin/bt-init.sh /usr/local/bin/bt-init.sh
 	install -m 0644 /tmp/overlay/etc/systemd/system/bt-attach.service /etc/systemd/system/bt-attach.service
+	# bt-init.sh 需要 gpioset（gpiod 工具）
+	command -v gpioset >/dev/null 2>&1 || apt-get -y install -qq gpiod >/dev/null 2>&1 || true
 	systemctl enable bt-attach.service
 
 	# ---------- 2. GNOME desktop: root autologin + skip first-run wizard ----------

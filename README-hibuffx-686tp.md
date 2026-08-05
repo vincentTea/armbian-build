@@ -35,7 +35,7 @@ scripts/repack-lckfb.sh                                    ← 镜像重组脚�
 |---|---|---|
 | 定制 DTS | `userpatches/kernel/rk35xx-vendor-6.1/dt/` | `rk35xx-vendor-6.1` 补丁目录的 `0000.patching_config.yaml` 声明了 `dts-directories`，目录内 `.dts` 自动复制到 `arch/arm64/boot/dts/rockchip/` 并自动写入 Makefile |
 | 驱动补丁 | `userpatches/kernel/rk35xx-vendor-6.1/*.patch` | 与官方 `patch/kernel/rk35xx-vendor-6.1/` 合并，按序应用 |
-| 内核配置 | `userpatches/linux-rk35xx-vendor.config` | 完整 `.config`，构建时 `olddefconfig` 适配内核版本 |
+| 内核配置 | `userpatches/linux-rk35xx-vendor.config` | **以官方 `config/kernel/linux-rk35xx-vendor.config` 为基座** + 追加 `CONFIG_BT_HCIUART_SERDEV=y`（btattach 行规程需要）。不要使用旧 ophub 内核的完整 config-6.1——那是 SDK 内核配置，开启大量 armbian 分支不存在的驱动（如 `VIDEO_OS04D10`）会导致编译失败；同步上游时重新拷贝官方基座再追加定制行即可 |
 | u-boot defconfig | `userpatches/u-boot/v2025.04/board_lckfb-tspi-686tp/*.patch` | 主线 u-boot v2025.04 **没有** `lckfb-tspi-rk3566_defconfig`，官方通过 `board_lckfb-taishanpi` 专属补丁提供；因板名不同需在 userpatches 放副本。u-boot 的板级 DTS（`dts/upstream` 树）已自带，无需定制——u-boot 内嵌 DTS 只负责引导硬件（UART/MMC/USB），**屏幕由内核 DTS 驱动，u-boot 不涉及** |
 | 装机定制 | `userpatches/customize-image.sh` + `overlay/` | 镜像生成阶段 chroot 内执行，overlay 以只读方式挂载到 `/tmp/overlay` |
 
