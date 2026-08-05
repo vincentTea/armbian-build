@@ -1,0 +1,397 @@
+#==========================================================================
+# LCKFB TaishanPi 686TP (RK3566 / 6.86" MIPI TP + AP6256) 专用构建
+#
+# 设计要点：
+#   1. 无分支/板型选择参数 —— 只服务本板，固定 BOARD=lckfb-tspi-686tp
+#   2. 独立产物：u-boot（deb+bin）、内核（debs）、系统镜像（.img.gz）
+#   3. 产物发布到 GitHub Release；可粘贴 Release asset URL 跳过对应编译：
+#        - uboot_asset_url:    提供则跳过 u-boot 编译（下载已有产物）
+#        - kernel_asset_url:   提供则跳过内核编译（下载已有产物）
+#        - base_image_url:     提供则跳过整包编译，用 基础镜像+新内核/新u-boot 重组镜像
+#   4. 全量编译模式（全部留空）：u-boot/kernel/镜像 三个 Job 并行，
+#      镜像 Job 内部通过 artifact 缓存自动跳过未变化的内核/u-boot 编译
+#==========================================================================
+name: Build LCKFB-TSPI-686TP (RK3566 hibuffx)
+
+on:
+  workflow_dispatch:
+    inputs:
+      uboot_asset_url:
+        description: "复用 u-boot 产物 URL（Release asset 直链，留空=重新编译）"
+        required: false
+        default: ""
+      kernel_asset_url:
+        description: "复用内核产物 URL（Release asset 直链，留空=重新编译）"
+        required: false
+        default: ""
+      base_image_url:
+        description: "复用系统镜像 URL（Release asset 直链，留空=全新编译整包）"
+        required: false
+        default: ""
+      release_tag:
+        description: "Release tag（留空=自动生成）"
+        required: false
+        default: ""
+      skip_publish:
+        description: "只产出 Artifact，不发布 Release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lckfb-686tp-build-${{ github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  BOARD: lckfb-tspi-686tp
+  PLATFORM: rockchip
+  RELEASE: trixie
+  BRANCH: vendor
+  ROOT_PASSWORD: hibuffx888
+  TIMEZONE: Asia/Shanghai
+  DEFAULT_LANG: zh_CN.UTF-8
+
+jobs:
+  #=====================================================================
+  # Job 1: u-boot（编译或复用，产出一份独立产物）
+  #=====================================================================
+  uboot:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 恢复编译缓存（只读）
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            cache/ccache
+            cache/artifacts
+          key: ${{ runner.os }}-lckfb-686tp-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-lckfb-686tp-${{ github.ref_name }}-
+
+      - name: 复用已有 u-boot 产物（跳过编译）
+        if: ${{ inputs.uboot_asset_url != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/uboot
+          asset="${UBOOT_ASSET_URL##*/}"
+          curl -fSL "${UBOOT_ASSET_URL}" -o "artifacts/uboot/${asset}"
+          case "${asset}" in
+            *.deb)
+              rm -rf /tmp/ubootx && mkdir -p /tmp/ubootx
+              dpkg-deb -x "artifacts/uboot/${asset}" /tmp/ubootx
+              find /tmp/ubootx -name "u-boot-rockchip*.bin" -exec cp -f {} artifacts/uboot/ \;
+              ;;
+            *.bin)
+              cp -f "artifacts/uboot/${asset}" artifacts/uboot/u-boot-rockchip.bin
+              ;;
+          esac
+          ls -lh artifacts/uboot/
+        env:
+          UBOOT_ASSET_URL: ${{ inputs.uboot_asset_url }}
+
+      - name: 编译 u-boot（armbian/build 源码编译）
+        if: ${{ inputs.uboot_asset_url == '' }}
+        run: |
+          set -euo pipefail
+          docker run --rm --privileged multiarch/qemu-user-static --reset -p yes 2>/dev/null || true
+          ./compile.sh uboot \
+            BOARD=${BOARD} BRANCH=${BRANCH} RELEASE=${RELEASE} \
+            EXPERT=yes KERNEL_CONFIGURE=no KERNEL_BTF=no \
+            PREFER_DOCKER=no PROGRESS_DISPLAY=plain
+          mkdir -p artifacts/uboot
+          shopt -s nullglob
+          cp -f output/debs/linux-u-boot-*.deb artifacts/uboot/
+          for deb in output/debs/linux-u-boot-*.deb; do
+            rm -rf /tmp/ubootx && mkdir -p /tmp/ubootx
+            dpkg-deb -x "${deb}" /tmp/ubootx
+            find /tmp/ubootx -name "u-boot-rockchip*.bin" -exec cp -f {} artifacts/uboot/ \;
+          done
+          ls -lh artifacts/uboot/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uboot
+          path: artifacts/uboot
+          retention-days: 30
+
+  #=====================================================================
+  # Job 2: 内核（编译或复用，产出一份独立产物）
+  #=====================================================================
+  kernel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 恢复编译缓存（只读）
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            cache/ccache
+            cache/artifacts
+          key: ${{ runner.os }}-lckfb-686tp-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-lckfb-686tp-${{ github.ref_name }}-
+
+      - name: 复用已有内核产物（跳过编译）
+        if: ${{ inputs.kernel_asset_url != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/kernel
+          curl -fSL "${KERNEL_ASSET_URL}" -o "artifacts/kernel/kernel-packages.tar.zst"
+          tar --zstd -xf artifacts/kernel/kernel-packages.tar.zst -C artifacts/kernel/
+          ls -lh artifacts/kernel/
+        env:
+          KERNEL_ASSET_URL: ${{ inputs.kernel_asset_url }}
+
+      - name: 编译内核（armbian/build 源码编译，含 DTS/gt9xx 定制补丁）
+        if: ${{ inputs.kernel_asset_url == '' }}
+        run: |
+          set -euo pipefail
+          docker run --rm --privileged multiarch/qemu-user-static --reset -p yes 2>/dev/null || true
+          ./compile.sh kernel \
+            BOARD=${BOARD} BRANCH=${BRANCH} RELEASE=${RELEASE} \
+            EXPERT=yes KERNEL_CONFIGURE=no KERNEL_BTF=no \
+            PREFER_DOCKER=no PROGRESS_DISPLAY=plain
+          mkdir -p artifacts/kernel
+          shopt -s nullglob
+          cp -f output/debs/linux-image-*.deb output/debs/linux-dtb-*.deb output/debs/linux-headers-*.deb artifacts/kernel/
+          tar --zstd -cf artifacts/kernel/kernel-packages.tar.zst \
+            -C artifacts/kernel linux-image-*.deb linux-dtb-*.deb linux-headers-*.deb
+          ls -lh artifacts/kernel/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel
+          path: artifacts/kernel
+          retention-days: 30
+
+  #=====================================================================
+  # Job 3a: 全量编译系统镜像（base_image_url 留空时）
+  #   在 /builder（LVM 虚拟大磁盘）上运行 armbian/build 完整构建
+  #=====================================================================
+  image-full:
+    runs-on: ubuntu-24.04
+    if: ${{ inputs.base_image_url == '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 初始化环境
+        run: |
+          set -euo pipefail
+          docker rmi -f $(docker images -q) 2>/dev/null || true
+          [[ -n "${AGENT_TOOLSDIRECTORY}" ]] && sudo rm -rf "${AGENT_TOOLSDIRECTORY}"
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android 2>/dev/null
+          sudo swapoff -a; sudo rm -f /swapfile /mnt/swapfile
+          sudo -E apt-get -y update
+          sudo -E apt-get -y purge azure-cli ghc* zulu* llvm* firefox google* dotnet* powershell openjdk* mongodb* moby* || true
+          sudo -E apt-get -y install -qq lvm2 xfsprogs pigz
+          sudo -E apt-get -y autoremove --purge; sudo -E apt-get -y clean
+          docker run --rm --privileged multiarch/qemu-user-static --reset -p yes 2>/dev/null || true
+
+      - name: 创建大磁盘挂载到 /builder
+        run: |
+          set -euo pipefail
+          mnt_size=$(expr $(df -h /mnt | tail -1 | awk '{print $4}' | sed 's/[[:alpha:]]//g' | sed 's/\..*//') - 1)
+          root_size=$(expr $(df -h / | tail -1 | awk '{print $4}' | sed 's/[[:alpha:]]//g' | sed 's/\..*//') - 4)
+          sudo truncate -s "${mnt_size}"G /mnt/mnt.img
+          sudo truncate -s "${root_size}"G /root.img
+          sudo losetup /dev/loop6 /mnt/mnt.img
+          sudo losetup /dev/loop7 /root.img
+          sudo pvcreate /dev/loop6 /dev/loop7
+          sudo vgcreate github /dev/loop6 /dev/loop7
+          sudo lvcreate -n runner -l 100%FREE github
+          sudo mkfs.xfs -f -i sparse=0 -b size=4096 /dev/github/runner
+          sudo mkdir -p /builder
+          sudo mount /dev/github/runner /builder
+          sudo chown -R runner:runner /builder
+
+      - name: 拷贝构建树到 /builder/build
+        run: |
+          cp -a "${GITHUB_WORKSPACE}/." /builder/build/
+          chown -R runner:runner /builder/build
+
+      - name: 恢复编译缓存
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /builder/build/cache/ccache
+            /builder/build/cache/artifacts
+          key: ${{ runner.os }}-lckfb-686tp-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-lckfb-686tp-${{ github.ref_name }}-
+
+      - name: 全量编译（u-boot + 内核 + GNOME 桌面 rootfs + 镜像）
+        working-directory: /builder/build
+        run: |
+          set -euo pipefail
+          ./compile.sh \
+            RELEASE=${RELEASE} BOARD=${BOARD} BRANCH=${BRANCH} \
+            BUILD_MINIMAL=no BUILD_ONLY=default HOST=armbian \
+            BUILD_DESKTOP=yes DESKTOP_ENVIRONMENT=gnome DESKTOP_TIER=minimal \
+            DESKTOP_APPGROUPS_SELECTED='' EXPERT=yes KERNEL_CONFIGURE=no KERNEL_BTF=no \
+            ROOTPWD="${ROOT_PASSWORD}" TZDATA="${TIMEZONE}" DEST_LANG="${DEFAULT_LANG}" \
+            PREFER_DOCKER=no PROGRESS_DISPLAY=plain COMPRESS_OUTPUTIMAGE=sha
+
+      - name: 压缩并整理镜像
+        run: |
+          set -euo pipefail
+          mkdir -p "${GITHUB_WORKSPACE}/artifacts/image"
+          img=$(ls -t /builder/build/output/images/*.img | head -n1)
+          pigz -6 -k -f "${img}"
+          cp -f "${img}" "${GITHUB_WORKSPACE}/artifacts/image/"
+          cp -f "${img}.gz" "${GITHUB_WORKSPACE}/artifacts/image/"
+          cp -f "${img}.sha" "${GITHUB_WORKSPACE}/artifacts/image/" 2>/dev/null || true
+          ls -lh "${GITHUB_WORKSPACE}/artifacts/image/"
+
+      - name: 保存编译缓存
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /builder/build/cache/ccache
+            /builder/build/cache/artifacts
+          key: ${{ runner.os }}-lckfb-686tp-${{ github.ref_name }}-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-full
+          path: artifacts/image
+          retention-days: 30
+
+  #=====================================================================
+  # Job 3b: 重组镜像（base_image_url 提供时）
+  #   基础镜像 + 新内核/新 u-boot（编译产物或 URL 产物）→ 新镜像
+  #=====================================================================
+  image-repack:
+    runs-on: ubuntu-24.04
+    if: ${{ inputs.base_image_url != '' }}
+    needs: [uboot, kernel]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 初始化环境
+        run: |
+          set -euo pipefail
+          sudo -E apt-get -y update
+          sudo -E apt-get -y install -qq lvm2 xfsprogs qemu-user-static pigz
+          docker run --rm --privileged multiarch/qemu-user-static --reset -p yes 2>/dev/null || true
+
+      - name: 创建大磁盘挂载到 /builder
+        run: |
+          set -euo pipefail
+          mnt_size=$(expr $(df -h /mnt | tail -1 | awk '{print $4}' | sed 's/[[:alpha:]]//g' | sed 's/\..*//') - 1)
+          root_size=$(expr $(df -h / | tail -1 | awk '{print $4}' | sed 's/[[:alpha:]]//g' | sed 's/\..*//') - 4)
+          sudo truncate -s "${mnt_size}"G /mnt/mnt.img
+          sudo truncate -s "${root_size}"G /root.img
+          sudo losetup /dev/loop6 /mnt/mnt.img
+          sudo losetup /dev/loop7 /root.img
+          sudo pvcreate /dev/loop6 /dev/loop7
+          sudo vgcreate github /dev/loop6 /dev/loop7
+          sudo lvcreate -n runner -l 100%FREE github
+          sudo mkfs.xfs -f -i sparse=0 -b size=4096 /dev/github/runner
+          sudo mkdir -p /builder
+          sudo mount /dev/github/runner /builder
+          sudo chown -R runner:runner /builder
+
+      - name: 下载 u-boot 产物
+        uses: actions/download-artifact@v4
+        with:
+          name: uboot
+          path: artifacts/uboot
+
+      - name: 下载内核产物
+        uses: actions/download-artifact@v4
+        with:
+          name: kernel
+          path: artifacts/kernel
+
+      - name: 下载基础镜像
+        run: |
+          set -euo pipefail
+          mkdir -p /builder/repack/base
+          curl -fSL "${BASE_IMG_URL}" -o /builder/repack/base/base.img.gz
+          ls -lh /builder/repack/base/
+        env:
+          BASE_IMG_URL: ${{ inputs.base_image_url }}
+
+      - name: 重组镜像
+        run: |
+          set -euo pipefail
+          mkdir -p /builder/repack
+          cp -r artifacts/uboot /builder/repack/uboot
+          cp -r artifacts/kernel /builder/repack/kernel
+          uboot_bin=""
+          [[ -f /builder/repack/uboot/u-boot-rockchip.bin ]] && uboot_bin="/builder/repack/uboot/u-boot-rockchip.bin"
+          sudo -E env \
+            BASE_IMG="/builder/repack/base/base.img.gz" \
+            KERNEL_DEB_DIR="/builder/repack/kernel" \
+            UBOOT_BIN="${uboot_bin}" \
+            OUT_DIR="/builder/repack/out" \
+            "${GITHUB_WORKSPACE}/scripts/repack-lckfb.sh"
+
+      - name: 拷贝镜像产物到工作区
+        run: |
+          set -euo pipefail
+          mkdir -p "${GITHUB_WORKSPACE}/artifacts/image"
+          cp -f /builder/repack/out/*.img.gz "${GITHUB_WORKSPACE}/artifacts/image/"
+          cp -f /builder/repack/out/*.sha256 "${GITHUB_WORKSPACE}/artifacts/image/" 2>/dev/null || true
+          ls -lh "${GITHUB_WORKSPACE}/artifacts/image/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-repack
+          path: artifacts/image
+          retention-days: 30
+
+  #=====================================================================
+  # Job 4: 发布 Release（汇总所有产物）
+  #=====================================================================
+  release:
+    runs-on: ubuntu-24.04
+    needs: [uboot, kernel, image-full, image-repack]
+    if: ${{ !inputs.skip_publish && always() }}
+    steps:
+      - name: 检查上游产物
+        run: |
+          set -euo pipefail
+          echo "uboot:      ${{ needs.uboot.result }}"
+          echo "kernel:     ${{ needs.kernel.result }}"
+          echo "image-full: ${{ needs.image-full.result }}"
+          echo "image-repack: ${{ needs.image-repack.result }}"
+          [[ "${{ needs.image-full.result }}" == "success" || "${{ needs.image-repack.result }}" == "success" ]] || { echo "没有任何镜像产物，终止发布"; exit 1; }
+          [[ "${{ needs.kernel.result }}" == "success" ]] || { echo "内核产物缺失，终止发布"; exit 1; }
+          [[ "${{ needs.uboot.result }}" == "success" ]] || { echo "u-boot 产物缺失，终止发布"; exit 1; }
+
+      - name: 汇总下载全部产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "*"
+          merge-multiple: true
+          path: artifacts
+
+      - name: 发布到 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ls -lhR artifacts/ | head -40
+          tag="${{ inputs.release_tag }}"
+          [[ -n "${tag}" ]] || tag="lckfb-686tp_${RELEASE}_$(date -u +%Y%m%d_%H%M)"
+          echo "release tag: ${tag}"
+          if ! gh release view "${tag}" >/dev/null 2>&1; then
+            gh release create "${tag}" --title "LCKFB-TSPI-686TP ${RELEASE} ($(date -u +%F))" \
+              --notes "$(printf '%s\n' \
+                'LCKFB TaishanPi RK3566 / 6.86" MIPI TP + AP6256 构建产物' \
+                '' \
+                '- u-boot: u-boot-rockchip.bin (+ deb)' \
+                '- kernel: linux-image/dtb/headers deb（含 hibuffx DTS 与 gt9xx 定制）' \
+                '- image:  完整 GNOME 桌面镜像 (.img.gz)' \
+                '在下次构建时，可将对应 asset 的下载 URL 填入 workflow 输入以跳过重新编译。')"
+          fi
+          find artifacts -type f \( -name "*.deb" -o -name "*.bin" -o -name "*.img.gz" -o -name "*.sha256" -o -name "*.sha" \) \
+            -exec gh release upload "${tag}" {} --clobber \;
+          echo "release done: ${tag}"

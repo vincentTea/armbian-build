@@ -1,0 +1,12 @@
+[Unit]
+Description=TaishanPi Bluetooth HCI UART Attach
+After=bluetooth.service
+Requires=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/bt-init.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
