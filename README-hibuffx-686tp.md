@@ -19,6 +19,8 @@ userpatches/
 │   ├── dt/rk3566-taishanpi-v10-hibuffx-686tp-ap6256.dts   ← 定制 DTS（自动复制+注册 Makefile）
 │   ├── dt/rk3566-taishanpi-v10-hibuffx-686tp-ap6212.dts   ← AP6212 变体 DTS
 │   └── 001-gt9xx-xy-reverse.patch                         ← 触摸驱动：x/y-reverse、swap-x-y DT 属性
+├── u-boot/v2025.04/board_lckfb-tspi-686tp/
+│   └── 0001-configs-add-lckfb-tspi-rk3566-defconfig.patch ← 主线 u-boot 缺该板 defconfig（官方对 lckfb-taishanpi 的补丁副本）
 ├── linux-rk35xx-vendor.config                             ← 内核配置（6.1 已验证完整配置）
 ├── overlay/usr/local/bin/bt-init.sh                       ← BLE 时序修复脚本
 ├── overlay/etc/systemd/system/bt-attach.service
@@ -34,6 +36,7 @@ scripts/repack-lckfb.sh                                    ← 镜像重组脚�
 | 定制 DTS | `userpatches/kernel/rk35xx-vendor-6.1/dt/` | `rk35xx-vendor-6.1` 补丁目录的 `0000.patching_config.yaml` 声明了 `dts-directories`，目录内 `.dts` 自动复制到 `arch/arm64/boot/dts/rockchip/` 并自动写入 Makefile |
 | 驱动补丁 | `userpatches/kernel/rk35xx-vendor-6.1/*.patch` | 与官方 `patch/kernel/rk35xx-vendor-6.1/` 合并，按序应用 |
 | 内核配置 | `userpatches/linux-rk35xx-vendor.config` | 完整 `.config`，构建时 `olddefconfig` 适配内核版本 |
+| u-boot defconfig | `userpatches/u-boot/v2025.04/board_lckfb-tspi-686tp/*.patch` | 主线 u-boot v2025.04 **没有** `lckfb-tspi-rk3566_defconfig`，官方通过 `board_lckfb-taishanpi` 专属补丁提供；因板名不同需在 userpatches 放副本。u-boot 的板级 DTS（`dts/upstream` 树）已自带，无需定制——u-boot 内嵌 DTS 只负责引导硬件（UART/MMC/USB），**屏幕由内核 DTS 驱动，u-boot 不涉及** |
 | 装机定制 | `userpatches/customize-image.sh` + `overlay/` | 镜像生成阶段 chroot 内执行，overlay 以只读方式挂载到 `/tmp/overlay` |
 
 ---
