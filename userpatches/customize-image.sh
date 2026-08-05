@@ -34,6 +34,15 @@ Main() {
 		rm -f /root/.not_logged_in_yet
 	fi
 
+	# ---------- 2b. Plymouth boot splash: ensure display modules in initramfs ----------
+	if command -v plymouth >/dev/null 2>&1; then
+		mkdir -p /etc/initramfs-tools
+		for mod in rockchipdrm dw-mipi-dsi; do
+			grep -qx "${mod}" /etc/initramfs-tools/modules 2>/dev/null || echo "${mod}" >> /etc/initramfs-tools/modules
+		done
+		update-initramfs -u 2>/dev/null || true
+	fi
+
 	# ---------- 3. Misc ----------
 	# 时区/语言已由构建参数 TZDATA / DEST_LANG 写入，无需在此处理
 }

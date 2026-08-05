@@ -17,6 +17,8 @@ BOOT_FDT_FILE="rockchip/rk3566-taishanpi-v10-hibuffx-686tp-ap6256.dtb"
 BOOT_SCENARIO="spl-blobs"
 IMAGE_PARTITION_TABLE="gpt"
 DESKTOP_AUTOLOGIN="yes"
+PLYMOUTH="yes"
+BOOT_LOGO="desktop"
 
 # Override family config for this board; let's avoid conditionals in family config.
 function post_family_config__tspi_use_radxa_vendor() {
