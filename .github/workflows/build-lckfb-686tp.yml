@@ -104,9 +104,19 @@ jobs:
             EXPERT=yes KERNEL_CONFIGURE=no KERNEL_BTF=no \
             PREFER_DOCKER=no PROGRESS_DISPLAY=plain
           mkdir -p artifacts/uboot
+          # 新版 armbian/build：deb 产物在 output/packages-hashed/（deb-tar artifact）
           shopt -s nullglob
-          cp -f output/debs/linux-u-boot-*.deb artifacts/uboot/
-          for deb in output/debs/linux-u-boot-*.deb; do
+          found=0
+          for d in output/packages-hashed output/debs; do
+            [[ -d "${d}" ]] || continue
+            for f in "${d}"/linux-u-boot-*.deb; do
+              [[ -e "${f}" ]] || continue
+              cp -f "${f}" artifacts/uboot/
+              found=1
+            done
+          done
+          [[ "${found}" == 1 ]] || { echo "ERROR: 未找到 u-boot deb 产物"; exit 1; }
+          for deb in artifacts/uboot/linux-u-boot-*.deb; do
             rm -rf /tmp/ubootx && mkdir -p /tmp/ubootx
             dpkg-deb -x "${deb}" /tmp/ubootx
             find /tmp/ubootx -name "u-boot-rockchip*.bin" -exec cp -f {} artifacts/uboot/ \;
@@ -168,10 +178,19 @@ jobs:
             EXPERT=yes KERNEL_CONFIGURE=no KERNEL_BTF=no \
             PREFER_DOCKER=no PROGRESS_DISPLAY=plain
           mkdir -p artifacts/kernel
+          # 新版 armbian/build：deb 产物在 output/packages-hashed/（deb-tar artifact）
           shopt -s nullglob
-          cp -f output/debs/linux-image-*.deb output/debs/linux-dtb-*.deb output/debs/linux-headers-*.deb artifacts/kernel/
-          tar --zstd -cf artifacts/kernel/kernel-packages.tar.zst \
-            -C artifacts/kernel linux-image-*.deb linux-dtb-*.deb linux-headers-*.deb
+          found=0
+          for d in output/packages-hashed output/debs; do
+            [[ -d "${d}" ]] || continue
+            for f in "${d}"/linux-image-*.deb "${d}"/linux-dtb-*.deb "${d}"/linux-headers-*.deb; do
+              [[ -e "${f}" ]] || continue
+              cp -f "${f}" artifacts/kernel/
+              found=1
+            done
+          done
+          [[ "${found}" == 1 ]] || { echo "ERROR: 未找到内核 deb 产物"; exit 1; }
+          (cd artifacts/kernel && tar --zstd -cf kernel-packages.tar.zst linux-*.deb)
           ls -lh artifacts/kernel/
 
       - uses: actions/upload-artifact@v4
