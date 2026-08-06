@@ -69,12 +69,15 @@ u-boot-rockchip.bin / u-boot-rockchip-spi.bin   ← 引导加载器（dd 到镜�
 linux-u-boot-lckfb-tspi-686tp-vendor_*.deb      ← u-boot 安装包
 linux-image-*.deb / linux-dtb-*.deb / linux-headers-*.deb   ← 内核包（含 hibuffx DTB）
 kernel-packages.tar.zst                         ← 内核包合集（kernel_asset_url 引用它）
-Armbian_*.img.gz (+ .sha / .sha256)             ← 完整系统镜像（烧录用）
+Armbian_*.img.gz (+ .sha256)                    ← 完整系统镜像（烧录用，最常用）
+Armbian_*.img.part.000/.001/...                 ← 裸镜像分卷（每卷 1950MB，cat 合并还原）
+Armbian_*.img.sha                               ← 裸镜像 sha256（合并后校验用）
 ```
 
-> **注意**：GitHub Release 单文件上限 2GB，5GB 级别的裸 `.img` 不上传到 Release，
-> 只发布 `.img.gz`（烧录时 `gunzip -dc X.img.gz | dd of=/dev/sdX bs=1M`）。
-> 裸 `.img` 会保留在本次 Actions 运行的 Artifact 中（保留 30 天）。
+> **烧录**：最常用 `.img.gz`——`gunzip -dc X.img.gz | dd of=/dev/sdX bs=1M`。
+> 需要裸镜像时：`cat X.img.part.* > X.img` 合并后用 `X.img.sha` 校验再 `dd`。
+> GitHub Release 单文件上限 2GB，超过的产物（如 5GB 裸镜像）自动分卷；
+> Actions Artifact 中的完整裸镜像保留 30 天。
 
 ---
 

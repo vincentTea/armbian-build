@@ -283,9 +283,14 @@ jobs:
           mkdir -p "${GITHUB_WORKSPACE}/artifacts/image"
           img=$(ls -t /builder/build/output/images/*.img | head -n1)
           pigz -6 -k -f "${img}"
-          cp -f "${img}" "${GITHUB_WORKSPACE}/artifacts/image/"
+          # Release 单文件上限 2GB：裸镜像分卷（每卷 1950MB，cat 合并可还原，配合 .sha 校验）
+          split -b 1950M -d -a 3 "${img}" "${img}.part."
+          sha256sum "${img}.gz" > "${img}.gz.sha256"
           cp -f "${img}.gz" "${GITHUB_WORKSPACE}/artifacts/image/"
+          cp -f "${img}.gz.sha256" "${GITHUB_WORKSPACE}/artifacts/image/"
           cp -f "${img}.sha" "${GITHUB_WORKSPACE}/artifacts/image/" 2>/dev/null || true
+          cp -f "${img}".part.* "${GITHUB_WORKSPACE}/artifacts/image/"
+          rm -f "${img}"
           ls -lh "${GITHUB_WORKSPACE}/artifacts/image/"
 
       - uses: actions/upload-artifact@v4
@@ -423,6 +428,16 @@ jobs:
           merge-multiple: true
           path: artifacts
 
+      - name: 分卷处理超限文件（Release 单文件上限 2GB）
+        run: |
+          set -euo pipefail
+          # 兜底：任何超过 1950MB 的产物拆成 1950MB 分卷（后缀 .000/.001/...，cat 合并还原）
+          find artifacts -type f -size +1950M -print0 | while IFS= read -r -d '' f; do
+            echo "分卷: ${f}"
+            split -b 1950M -d -a 3 "${f}" "${f}."
+            rm -f "${f}"
+          done
+
       - name: 发布到 GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -440,10 +455,12 @@ jobs:
                 '' \
                 '- u-boot: u-boot-rockchip.bin (+ deb)' \
                 '- kernel: linux-image/dtb/headers deb（含 hibuffx DTS 与 gt9xx 定制）' \
-                '- image:  完整 GNOME 桌面镜像 (.img.gz)（裸 .img 因超过 Release 2GB 单文件上限，仅存于 Actions Artifact）' \
+                '- image:  完整 GNOME 桌面镜像 (.img.gz)（烧录：gunzip -dc X.img.gz | dd of=/dev/sdX bs=1M）' \
+                '- 裸镜像因 Release 2GB 单文件上限已分卷（.part.000/.001/...）：cat X.img.part.* > X.img，再用 X.img.sha 校验' \
                 '在下次构建时，可将对应 asset 的下载 URL 填入 workflow 输入以跳过重新编译。')"
           fi
-          # 注意：Release 单文件上限 2GB，5.1GB 的裸 .img 不能上传，只上传 .img.gz
-          find artifacts -type f \( -name "*.deb" -o -name "*.bin" -o -name "*.img.gz" -o -name "*.sha256" -o -name "*.sha" \) \
+          # 上传全部产物（仅排除日志）；超限文件已在上一步分卷
+          find artifacts -type f \
+            ! -name "*.log" ! -name "*.log.ans" \
             -exec gh release upload "${tag}" {} --clobber \;
           echo "release done: ${tag}"
