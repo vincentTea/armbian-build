@@ -72,6 +72,10 @@ kernel-packages.tar.zst                         ← 内核包合集（kernel_ass
 Armbian_*.img.gz (+ .sha / .sha256)             ← 完整系统镜像（烧录用）
 ```
 
+> **注意**：GitHub Release 单文件上限 2GB，5GB 级别的裸 `.img` 不上传到 Release，
+> 只发布 `.img.gz`（烧录时 `gunzip -dc X.img.gz | dd of=/dev/sdX bs=1M`）。
+> 裸 `.img` 会保留在本次 Actions 运行的 Artifact 中（保留 30 天）。
+
 ---
 
 ## 三、编译细节

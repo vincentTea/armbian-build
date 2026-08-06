@@ -426,6 +426,7 @@ jobs:
       - name: 发布到 GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           ls -lhR artifacts/ | head -40
@@ -439,9 +440,10 @@ jobs:
                 '' \
                 '- u-boot: u-boot-rockchip.bin (+ deb)' \
                 '- kernel: linux-image/dtb/headers deb（含 hibuffx DTS 与 gt9xx 定制）' \
-                '- image:  完整 GNOME 桌面镜像 (.img.gz)' \
+                '- image:  完整 GNOME 桌面镜像 (.img.gz)（裸 .img 因超过 Release 2GB 单文件上限，仅存于 Actions Artifact）' \
                 '在下次构建时，可将对应 asset 的下载 URL 填入 workflow 输入以跳过重新编译。')"
           fi
+          # 注意：Release 单文件上限 2GB，5.1GB 的裸 .img 不能上传，只上传 .img.gz
           find artifacts -type f \( -name "*.deb" -o -name "*.bin" -o -name "*.img.gz" -o -name "*.sha256" -o -name "*.sha" \) \
             -exec gh release upload "${tag}" {} --clobber \;
           echo "release done: ${tag}"
